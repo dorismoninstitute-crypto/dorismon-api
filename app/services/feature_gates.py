@@ -79,7 +79,8 @@ SIEMPRE_INCLUIDAS = {
     "quizzes",         # el profe los asigna en clase
     "assignments",     # tareas: cobrar por entregar tarea no tiene sentido
     "grupal_classes",  # es el producto principal
-    "certificates",    # se ganó su nivel, le corresponde
+    # Fase 1: "certificates" YA NO está aquí. Respeta PlanFeature del plan:
+    # Starter no incluye certificado; Professional y Academy sí (confirmado por Luis).
     "placement_test",  # es el gancho de entrada
     "course_route",    # sin esto no puede estudiar
     "events_view",     # ver que existen no cuesta nada

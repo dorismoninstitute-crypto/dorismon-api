@@ -1303,7 +1303,7 @@ async def create_plan(
     p = Plan(
         code=body["code"], name=body["name"],
         description=body.get("description"), price=body["price"],
-        currency=body.get("currency", "USD"),
+        currency=body.get("currency") or "DOP",
         duration_months=body.get("duration_months", 1),
         features=body.get("features"),
     )
@@ -4320,6 +4320,22 @@ async def create_private_class(
         raise HTTPException(400, "Duración inválida (debe ser entre 1 y 480 minutos)")
     ends_at = starts_at + timedelta(minutes=duration)
 
+    from app.services.livekit_service import livekit_ready
+    vp_raw = body.get("video_provider")
+    if vp_raw:
+        vp = "dorismon" if vp_raw == "dorismon" else "meet"
+    else:
+        vp = "dorismon" if livekit_ready() else "meet"
+
+    branch_norm, classroom_norm = await _validar_config_clase(
+        db,
+        modalidad=modality,
+        video_provider=vp,
+        meeting_url=body.get("meeting_url"),
+        branch_id=body.get("branch_id"),
+        classroom_id=body.get("classroom_id"),
+    )
+
     session = ClassSession(
         course_id=body["course_id"],
         level_id=body["level_id"],
@@ -4330,9 +4346,9 @@ async def create_private_class(
         starts_at_utc=starts_at,
         ends_at_utc=ends_at,
         meeting_url=body.get("meeting_url"),
-        video_provider=("dorismon" if body.get("video_provider") == "dorismon" else "meet"),  # V3.9.32
-        branch_id=body.get("branch_id"),
-        classroom_id=body.get("classroom_id"),
+        video_provider=vp,
+        branch_id=branch_norm,
+        classroom_id=classroom_norm,
         capacity=1,  # privada → siempre 1
         module_id=body.get("module_id"),
         student_id=body["student_id"],  # V1.7 marca como privada
@@ -5149,6 +5165,7 @@ async def list_payment_proofs(
             "plan_name": plan.name if plan else "Sin plan",
             "amount": float(p.amount),
             "currency": p.currency,
+            "payment_kind": getattr(p, "payment_kind", "nueva") or "nueva",
             "method": p.method.value if p.method else "bank_transfer",
             "bank_origin": p.bank_origin,
             "payment_date": p.payment_date.isoformat() if p.payment_date else None,
@@ -5243,22 +5260,45 @@ async def approve_payment_proof(
         await db.rollback()
         raise HTTPException(400, "Esta prueba ya fue procesada")
 
-    # 1. Crear inscripción
-    enrollment = Enrollment(
-        student_id=proof.student_id,
-        course_id=course_id,
-        level_id=level_id,
-        plan_id=proof.plan_id,
-        modality=proof.modality,
-        is_active=True,
-    )
-    db.add(enrollment)
-    await db.flush()
+    # 1. Reutilizar matrícula activa si es renovación o ya existe en el mismo curso y nivel
+    payment_kind = (getattr(proof, "payment_kind", None) or "nueva").strip().lower()
+    existing_enr = (await db.execute(
+        select(Enrollment).where(
+            Enrollment.student_id == proof.student_id,
+            Enrollment.course_id == course_id,
+            Enrollment.level_id == level_id,
+            Enrollment.is_active.is_(True),
+        ).order_by(Enrollment.enrolled_at.desc()).limit(1)
+    )).scalar_one_or_none()
 
-    # 2. Actualizar nivel del estudiante
-    student.current_level_id = level_id
-    if not student.placement_done:
-        student.placement_done = True
+    if not existing_enr and payment_kind == "renovacion":
+        existing_enr = (await db.execute(
+            select(Enrollment).where(
+                Enrollment.student_id == proof.student_id,
+                Enrollment.course_id == course_id,
+                Enrollment.is_active.is_(True),
+            ).order_by(Enrollment.enrolled_at.desc()).limit(1)
+        )).scalar_one_or_none()
+
+    if existing_enr:
+        enrollment = existing_enr
+        enrollment.plan_id = proof.plan_id
+        enrollment.modality = proof.modality
+    else:
+        enrollment = Enrollment(
+            student_id=proof.student_id,
+            course_id=course_id,
+            level_id=level_id,
+            plan_id=proof.plan_id,
+            modality=proof.modality,
+            is_active=True,
+        )
+        db.add(enrollment)
+        await db.flush()
+
+    # 2. Actualizar nivel del estudiante sin marcar placement_done si no hizo la prueba
+    if not student.current_level_id:
+        student.current_level_id = level_id
 
     # 3. Crear Payment correspondiente
     payment = Payment(
@@ -5492,7 +5532,40 @@ async def schedule_trial_class(
     # Necesitamos course_id y level_id (no nulos). Usamos el nivel preferido del trial
     # o el primero disponible como fallback.
     from datetime import timedelta as _td
+    from app.services.livekit_service import livekit_ready
     meeting_url = body.get("meeting_url")
+    vp_raw = body.get("video_provider")
+    if vp_raw:
+        if vp_raw not in ("dorismon", "meet"):
+            raise HTTPException(400, "video_provider inválido (usa 'dorismon' o 'meet')")
+        trial_vp = vp_raw
+    else:
+        trial_vp = "dorismon" if livekit_ready() else "meet"
+
+    trial_branch_id = body.get("branch_id")
+    trial_classroom_id = body.get("classroom_id")
+    if tc.modality in (Modality.presencial, Modality.hibrida):
+        trial_branch_id, trial_classroom_id = await _validar_config_clase(
+            db,
+            modalidad=tc.modality,
+            video_provider=trial_vp,
+            meeting_url=meeting_url,
+            branch_id=trial_branch_id,
+            classroom_id=trial_classroom_id,
+        )
+    else:
+        if meeting_url and not str(meeting_url).lower().startswith("https://"):
+            raise HTTPException(400, "El enlace debe empezar con https://")
+        if trial_branch_id is not None or trial_classroom_id is not None:
+            trial_branch_id, trial_classroom_id = await _validar_config_clase(
+                db,
+                modalidad=Modality.online,
+                video_provider="dorismon" if not meeting_url else trial_vp,
+                meeting_url=meeting_url,
+                branch_id=trial_branch_id,
+                classroom_id=trial_classroom_id,
+            )
+
     # Resolver nivel
     level_obj = None
     if tc.preferred_level:
@@ -5520,6 +5593,9 @@ async def schedule_trial_class(
         existing_session.starts_at_utc = scheduled_at
         existing_session.ends_at_utc = scheduled_at + _td(hours=1)
         existing_session.meeting_url = meeting_url
+        existing_session.video_provider = trial_vp
+        existing_session.branch_id = trial_branch_id
+        existing_session.classroom_id = trial_classroom_id
         existing_session.modality = tc.modality
         existing_session.status = SessionStatus.scheduled
         trial_session = existing_session
@@ -5539,6 +5615,9 @@ async def schedule_trial_class(
             trial_session = dup
             dup.teacher_id = teacher_id
             dup.meeting_url = meeting_url
+            dup.video_provider = trial_vp
+            dup.branch_id = trial_branch_id
+            dup.classroom_id = trial_classroom_id
         else:
             ends_at = scheduled_at + _td(hours=1)
             trial_session = ClassSession(
@@ -5551,6 +5630,9 @@ async def schedule_trial_class(
                 starts_at_utc=scheduled_at,
                 ends_at_utc=ends_at,
                 meeting_url=meeting_url,
+                video_provider=trial_vp,
+                branch_id=trial_branch_id,
+                classroom_id=trial_classroom_id,
                 capacity=1,
                 student_id=tc.student_id,  # privada para este estudiante
                 counts_for_progress=False,  # no cuenta para CEFR
@@ -7306,6 +7388,13 @@ async def assign_to_group(
             "Ese grupo es de otro nivel. Cambia primero el nivel del estudiante.",
         )
 
+    # Debe coincidir la modalidad del grupo con la de la matrícula
+    if serie.modality != enr.modality:
+        raise HTTPException(
+            400,
+            f"La modalidad del grupo ({serie.modality.value}) no coincide con la modalidad de la matrícula ({enr.modality.value}).",
+        )
+
     if enr.series_id != series_id:
         actuales = (await db.execute(
             select(func.count()).select_from(Enrollment).where(
@@ -7313,6 +7402,14 @@ async def assign_to_group(
                 Enrollment.is_active.is_(True),
             )
         )).scalar() or 0
+        # Capacidad física del aula para presencial o híbrido
+        if serie.modality in (Modality.presencial, Modality.hibrida) and serie.classroom_id:
+            aula = await db.get(Classroom, serie.classroom_id)
+            if aula and aula.capacity and actuales >= aula.capacity:
+                raise HTTPException(
+                    400,
+                    f"El aula «{aula.name}» ya alcanzó su capacidad máxima ({actuales}/{aula.capacity}).",
+                )
         cupo = serie.capacity or 6
         if actuales >= cupo and not body.get("confirm_full"):
             raise HTTPException(409, {
@@ -7602,6 +7699,8 @@ async def schedule_makeup(
         meeting_url=body.get("meeting_url") or orig.meeting_url,
         video_provider=("dorismon" if body.get("video_provider") == "dorismon"
                         else getattr(orig, "video_provider", "meet")),
+        branch_id=body.get("branch_id") if body.get("branch_id") is not None else orig.branch_id,
+        classroom_id=body.get("classroom_id") if body.get("classroom_id") is not None else orig.classroom_id,
         capacity=1,
         status=SessionStatus.scheduled,
     )
@@ -7842,7 +7941,13 @@ async def create_makeup_direct(
         ends_at_utc=ini + timedelta(minutes=dur),
         modality=Modality(body.get("modality") or (orig.modality.value if orig else "online")),
         meeting_url=body.get("meeting_url") or (orig.meeting_url if orig else None),
-        video_provider=("dorismon" if body.get("video_provider") == "dorismon" else "meet"),
+        video_provider=(
+            ("dorismon" if body.get("video_provider") == "dorismon" else "meet")
+            if body.get("video_provider")
+            else (getattr(orig, "video_provider", "meet") if orig else "meet")
+        ),
+        branch_id=body.get("branch_id") if body.get("branch_id") is not None else (orig.branch_id if orig else None),
+        classroom_id=body.get("classroom_id") if body.get("classroom_id") is not None else (orig.classroom_id if orig else None),
         capacity=1,
         counts_for_progress=cuenta,
         status=SessionStatus.scheduled,
@@ -9008,6 +9113,7 @@ async def approve_completion(
         final = round(sum(partes) / len(partes), 1) if partes else None
 
     enr.academic_status = "completed"
+    enr.is_active = False
     enr.completed_at = datetime.now(tz.utc)
     enr.approved_by = admin.user_id
     enr.final_result = (body.get("final_result") or "passed")
@@ -9170,6 +9276,31 @@ async def create_next_enrollment(
                     "Elige uno que corresponda."
                 ),
             })
+        # Modalidad del grupo coherente con la de la matrícula
+        if _s.modality != anterior.modality:
+            raise HTTPException(400, {
+                "mensaje": (
+                    f"La modalidad del grupo «{_s.name}» ({_s.modality.value}) no coincide "
+                    f"con la modalidad de la matrícula ({anterior.modality.value})."
+                ),
+            })
+        # Capacidad física del aula en grupos presenciales o híbridos
+        if _s.modality in (Modality.presencial, Modality.hibrida) and _s.classroom_id:
+            _aula = await db.get(Classroom, _s.classroom_id)
+            if _aula and _aula.capacity:
+                _actuales = (await db.execute(
+                    select(func.count()).select_from(Enrollment).where(
+                        Enrollment.series_id == _s.id,
+                        Enrollment.is_active.is_(True),
+                    )
+                )).scalar() or 0
+                if _actuales >= _aula.capacity:
+                    raise HTTPException(400, {
+                        "mensaje": (
+                            f"El aula «{_aula.name}» ya alcanzó su capacidad máxima "
+                            f"({_actuales}/{_aula.capacity})."
+                        ),
+                    })
         # Y el profesor, coherente con el grupo
         _profe = (body.get("teacher_id") or "").strip() or None
         if _profe and _s.teacher_id and _profe != _s.teacher_id:

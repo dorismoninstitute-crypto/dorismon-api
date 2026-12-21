@@ -664,7 +664,7 @@ class Plan(Base):
     name: Mapped[str] = mapped_column(String)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[float] = mapped_column(Numeric(10, 2))
-    currency: Mapped[str] = mapped_column(String, default="USD")
+    currency: Mapped[str] = mapped_column(String, default="DOP")
     duration_months: Mapped[int] = mapped_column(Integer, default=1)
     features: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -725,6 +725,7 @@ class PaymentProof(Base):
     # Datos del pago
     amount: Mapped[float] = mapped_column(Numeric(10, 2))
     currency: Mapped[str] = mapped_column(String, default="DOP")
+    payment_kind: Mapped[str] = mapped_column(String, default="nueva")  # nueva | renovacion
     method: Mapped[PaymentMethod] = mapped_column(default=PaymentMethod.bank_transfer)
     bank_origin: Mapped[str | None] = mapped_column(String, nullable=True)  # Banco desde donde envió
     payment_date: Mapped[date] = mapped_column(Date)
