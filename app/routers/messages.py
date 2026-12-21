@@ -363,10 +363,15 @@ async def admin_list_tickets(
     out = []
     for t in tickets:
         sender = await db.get(User, t.from_user_id)
+        is_public = bool(t.subject and t.subject.startswith("[Soporte público]"))
+        display_name = sender.full_name if sender else "—"
+        if is_public and " — " in t.subject:
+            display_name = t.subject.split(" — ", 1)[1].strip() or display_name
         out.append({
             "id": t.id,
             "from_user_id": t.from_user_id,
-            "from_name": sender.full_name if sender else "—",
+            "from_name": display_name,
+            "is_public_support": is_public,
             "from_role": sender.role.value if sender else None,
             "from_gender": sender.gender if sender else None,
             "subject": t.subject,

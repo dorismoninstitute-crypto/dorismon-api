@@ -17,7 +17,7 @@ logging.basicConfig(
 from app.routers import auth, catalog, student, teacher, admin, certificates, placement, events, progress, calendar, messages, payments, notifications
 from app.routers import video  # V3.9.26: videollamadas propias
 from app.routers import push  # V3.9.29: avisos al teléfono
-from app.routers import ai  # V3.9.31: generar contenido
+from app.routers import ai, practice  # V3.9.31: generar contenido
 from app.core.db import init_db
 
 
@@ -89,6 +89,9 @@ app.include_router(notifications.router)
 app.include_router(video.router)  # V3.9.26
 app.include_router(push.router)  # V3.9.29
 app.include_router(ai.router)  # V3.9.31  # V3.1 — centro de avisos universal
+app.include_router(practice.router)  # Fase 2 — Práctica libre y Tutor IA
+from app.routers import support
+app.include_router(support.router)   # Fase 2 — Soporte público sin login
 
 
 @app.get("/health", tags=["system"])

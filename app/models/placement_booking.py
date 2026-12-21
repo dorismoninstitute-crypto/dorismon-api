@@ -1460,3 +1460,21 @@ class ClassSessionAudience(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     reason: Mapped[str] = mapped_column(String(20), nullable=False)      # derecho | asistio
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PracticeUsage(Base):
+    """Fase 2 — Conteo diario de mensajes y turnos de voz del Tutor IA por estudiante."""
+    __tablename__ = "practice_usage"
+    __table_args__ = (
+        UniqueConstraint("student_id", "usage_date", name="uq_practice_usage_student_day"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.user_id"), index=True)
+    usage_date: Mapped[date] = mapped_column(Date, index=True)
+    messages_used: Mapped[int] = mapped_column(Integer, default=0)
+    voice_turns_used: Mapped[int] = mapped_column(Integer, default=0)
+    challenges_completed: Mapped[int] = mapped_column(Integer, default=0)
+    exercises_completed: Mapped[int] = mapped_column(Integer, default=0)
+    recent_topics: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
+    frequent_corrections: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

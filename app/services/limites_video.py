@@ -166,7 +166,7 @@ def comprobar(accion: str, user_id: str, session_id: str | None = None) -> None:
     limite = LIMITES[accion]
     espera = LIMITADOR.consumir(f"{accion}:{user_id}:{session_id or '-'}", limite)
     if espera > 0:
-        raise HTTPException(429, MENSAJE_429, headers={"Retry-After": str(max(1, math.ceil(espera)))})
+        raise HTTPException(429, MENSAJE_429, headers={"Retry-After": str(max(1, math.ceil(espera))), "X-RateLimit-Source": "dorismon-local"})
 
 
 # ------------------------------------------------ Finalizar: resultado del cierre
