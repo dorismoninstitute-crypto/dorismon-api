@@ -9377,3 +9377,50 @@ async def create_next_enrollment(
         "mensaje": ("Matrícula creada. Falta asignarle grupo y horario."
                     if not nueva.series_id else "Matrícula creada."),
     }
+
+
+@router.get("/enrollments/duplicates")
+async def list_duplicate_enrollments(
+    admin: Annotated[CurrentUser, Depends(require_admin)],
+    db: AsyncSession = Depends(get_db),
+):
+    """Lista de solo lectura de matrículas activas duplicadas (mismo estudiante, curso y nivel).
+
+    No modifica ni elimina ningún registro automáticamente; sirve para que Dirección revise.
+    """
+    rows = (await db.execute(
+        select(Enrollment, User, Course, Level)
+        .join(User, Enrollment.student_id == User.id)
+        .join(Course, Enrollment.course_id == Course.id)
+        .join(Level, Enrollment.level_id == Level.id)
+        .where(Enrollment.is_active.is_(True))
+        .order_by(Enrollment.enrolled_at.asc())
+    )).all()
+
+    grouped: dict[tuple[str, int, int], list] = {}
+    for enr, u, curso, lvl in rows:
+        key = (enr.student_id, enr.course_id, enr.level_id)
+        grouped.setdefault(key, []).append((enr, u, curso, lvl))
+
+    duplicates = []
+    for (stu_id, course_id, level_id), items in grouped.items():
+        if len(items) < 2:
+            continue
+        _first_enr, u, curso, lvl = items[0]
+        duplicates.append({
+            "student_id": stu_id,
+            "student_name": u.full_name,
+            "student_email": u.email,
+            "course_id": course_id,
+            "course_name": curso.name,
+            "level_id": level_id,
+            "level_code": lvl.code,
+            "count": len(items),
+            "enrollment_ids": [e.id for e, _, _, _ in items],
+        })
+
+    return {
+        "count": len(duplicates),
+        "items": duplicates,
+        "read_only": True,
+    }

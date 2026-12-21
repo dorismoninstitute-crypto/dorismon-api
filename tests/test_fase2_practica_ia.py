@@ -228,3 +228,68 @@ async def test_daily_challenge_y_fallback_texto_plano(env2, monkeypatch):
     r2 = await c.post("/practice/daily-challenge", headers=env2["SH_PRO"], json={})
     assert r2.status_code == 200, r2.text
     assert "Practice introducing yourself" in r2.json()["challenge"]["speaking_prompt"]["question_en"]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_vocabulario_escucha_actividad_y_resumen_profesor(env2):
+    from app.models import Teacher
+    from app.services.limites_video import LimitadorEnMemoria, Limite, comprobar, LIMITADOR
+    from fastapi import HTTPException
+
+    c = env2["client"]
+
+    # 1. Vocabulario y Escuchar y completar adaptados al nivel CEFR (B1 para Pro, A2 para Starter)
+    rv = await c.get("/practice/vocabulary", headers=env2["SH_PRO"])
+    assert rv.status_code == 200, rv.text
+    assert rv.json()["level_code"] == "B1"
+    assert len(rv.json()["cards"]) >= 3
+
+    rl = await c.get("/practice/listening", headers=env2["SH_STARTER"])
+    assert rl.status_code == 200, rl.text
+    assert rl.json()["level_code"] == "A2"
+    assert len(rl.json()["items"]) >= 2
+
+    # 2. Registrar actividad (vocabulario + reto)
+    ra1 = await c.post("/practice/activity", headers=env2["SH_STARTER"], json={"kind": "vocabulary", "topic": "A2 Vocab"})
+    assert ra1.status_code == 200, ra1.text
+    assert ra1.json()["exercises_completed"] >= 1
+
+    ra2 = await c.post("/practice/activity", headers=env2["SH_STARTER"], json={"kind": "challenge", "topic": "Mini reto"})
+    assert ra2.status_code == 200, ra2.text
+    assert ra2.json()["challenges_completed"] >= 1
+
+    # 3. Resumen para profesor: 403 a estudiante, 200 a admin/profesor con conteo de últimos 7 días
+    r_forb = await c.get("/practice/teacher/summary", headers=env2["SH_STARTER"])
+    assert r_forb.status_code == 403
+
+    r_sum = await c.get("/practice/teacher/summary", headers=env2["AH"])
+    assert r_sum.status_code == 200, r_sum.text
+    items = r_sum.json()["items"]
+    by_email = {x["student_email"]: x for x in items}
+    assert "stu.starter.f2@dorismon.do" in by_email
+    st_row = by_email["stu.starter.f2@dorismon.do"]
+    assert st_row["messages_7d"] >= 2
+    assert st_row["voice_turns_7d"] >= 1
+    assert st_row["exercises_7d"] >= 1
+    assert st_row["challenges_7d"] >= 1
+    assert st_row["active_days_7d"] >= 1
+    assert len(st_row["frequent_corrections"]) >= 1
+
+    # 4. GET /admin/enrollments/duplicates (solo lectura)
+    rd = await c.get("/admin/enrollments/duplicates", headers=env2["AH"])
+    assert rd.status_code == 200, rd.text
+    assert rd.json()["read_only"] is True
+
+    # 5. Diferenciación explícita de 429 propio vs LiveKit via X-RateLimit-Source
+    # Agotar 12 tokens de join_clase para un usuario ficticio y comprobar el header
+    uid = "test-429-header-user"
+    got_429 = None
+    for _ in range(15):
+        try:
+            comprobar("join_clase", uid, "sess-test")
+        except HTTPException as exc:
+            got_429 = exc
+            break
+    assert got_429 is not None and got_429.status_code == 429
+    assert got_429.headers.get("X-RateLimit-Source") == "dorismon-local"
+    assert "Retry-After" in got_429.headers

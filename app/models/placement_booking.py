@@ -1473,4 +1473,8 @@ class PracticeUsage(Base):
     usage_date: Mapped[date] = mapped_column(Date, index=True)
     messages_used: Mapped[int] = mapped_column(Integer, default=0)
     voice_turns_used: Mapped[int] = mapped_column(Integer, default=0)
+    challenges_completed: Mapped[int] = mapped_column(Integer, default=0)
+    exercises_completed: Mapped[int] = mapped_column(Integer, default=0)
+    recent_topics: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
+    frequent_corrections: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

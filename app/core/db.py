@@ -326,6 +326,10 @@ async def init_db():
                 updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT uq_practice_usage_student_day UNIQUE (student_id, usage_date)
             )""",
+            "ALTER TABLE practice_usage ADD COLUMN IF NOT EXISTS challenges_completed INTEGER DEFAULT 0",
+            "ALTER TABLE practice_usage ADD COLUMN IF NOT EXISTS exercises_completed INTEGER DEFAULT 0",
+            "ALTER TABLE practice_usage ADD COLUMN IF NOT EXISTS recent_topics TEXT",
+            "ALTER TABLE practice_usage ADD COLUMN IF NOT EXISTS frequent_corrections TEXT",
         ]
         migrations.extend(fase2_migrations)
 
