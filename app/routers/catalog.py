@@ -259,6 +259,7 @@ async def list_public_plans(db: AsyncSession = Depends(get_db)):
     en la pantalla de checkout/inscripción.
     """
     from app.models import Plan, PlanFeature
+    from app.services.plan_modalities import get_plan_allowed_modalities
     plans = (await db.execute(
         select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.price)
     )).scalars().all()
@@ -275,6 +276,7 @@ async def list_public_plans(db: AsyncSession = Depends(get_db)):
             "price": float(p.price), "currency": p.currency,
             "duration_months": p.duration_months,
             "is_active": p.is_active,
+            "allowed_modalities": get_plan_allowed_modalities(p, feats),
             "features": [
                 {"feature": f.feature, "is_included": f.is_included}
                 for f in feats

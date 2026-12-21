@@ -8,8 +8,9 @@ Endpoints del lado del estudiante para:
 """
 from typing import Annotated
 from datetime import datetime, date, timezone as tz
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, CurrentUser
@@ -17,8 +18,9 @@ from app.core.db import get_db
 from app.services.audit import log_action
 from app.models import (
     User, Student, BankAccount, PaymentProof, PaymentProofStatus, PaymentMethod,
-    TrialClass, Plan, Modality, Notification, NotificationType,
+    TrialClass, Plan, PlanFeature, Modality, Notification, NotificationType,
 )
+from app.services.plan_modalities import get_plan_allowed_modalities
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -104,13 +106,26 @@ async def submit_payment_proof(
     except Exception:
         raise HTTPException(400, "payment_date inválido (YYYY-MM-DD)")
 
-    # Validar amount
+    # Validar amount (exacto contra plan.price con 2 decimales)
     try:
-        amount = float(body["amount"])
-        if amount <= 0:
-            raise HTTPException(400, "El monto debe ser mayor a 0")
-    except (TypeError, ValueError):
-        raise HTTPException(400, "amount inválido")
+        amount_dec = Decimal(str(body["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(400, "Monto inválido")
+    if amount_dec <= 0:
+        raise HTTPException(400, "El monto debe ser mayor a 0")
+    plan_price_dec = Decimal(str(plan.price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if amount_dec != plan_price_dec:
+        moneda = plan.currency or "DOP"
+        raise HTTPException(
+            400,
+            f"El monto enviado ({amount_dec:.2f}) no coincide con el precio del plan {plan.name} ({plan_price_dec:.2f} {moneda}).",
+        )
+    amount = float(amount_dec)
+
+    # Validar tipo de pago (inscripción nueva o renovación)
+    payment_kind = (body.get("payment_kind") or "nueva").strip().lower()
+    if payment_kind not in ("nueva", "renovacion"):
+        raise HTTPException(400, "Tipo de pago inválido. Usa 'nueva' o 'renovacion'.")
 
     # Validar método
     method_str = body.get("method", "bank_transfer")
@@ -119,12 +134,59 @@ async def submit_payment_proof(
     except ValueError:
         method = PaymentMethod.bank_transfer
 
-    # Validar modalidad
-    modality_str = body.get("modality", "online")
+    # Validar modalidad (sin fallback silencioso; debe estar incluida en el plan)
+    modality_raw = body.get("modality")
+    if not modality_raw:
+        modality_str = "online"
+    else:
+        modality_str = str(modality_raw).strip().lower()
     try:
         modality = Modality(modality_str)
     except ValueError:
-        modality = Modality.online
+        raise HTTPException(400, "Modalidad inválida. Elige una modalidad válida: online, presencial o hibrida.")
+
+    plan_feats = (await db.execute(
+        select(PlanFeature).where(PlanFeature.plan_id == plan.id)
+    )).scalars().all()
+    allowed_modalities = get_plan_allowed_modalities(plan, plan_feats)
+    if modality.value not in allowed_modalities:
+        etiquetas = {"online": "Online", "presencial": "Presencial", "hibrida": "Híbrida"}
+        permitidas_txt = ", ".join(etiquetas.get(m, m) for m in allowed_modalities)
+        raise HTTPException(
+            400,
+            f"La modalidad '{etiquetas.get(modality.value, modality.value)}' no está incluida en el plan {plan.name}. Modalidades disponibles: {permitidas_txt}.",
+        )
+
+    # Validar referencia no vacía y no duplicada (en pendientes o aprobados)
+    ref_clean = str(body["reference_number"]).strip()
+    if not ref_clean:
+        raise HTTPException(400, "El número de referencia es requerido")
+
+    dup_ref = (await db.execute(
+        select(PaymentProof).where(
+            func.lower(func.trim(PaymentProof.reference_number)) == ref_clean.lower(),
+            PaymentProof.status.in_([PaymentProofStatus.pending, PaymentProofStatus.approved]),
+        ).limit(1)
+    )).scalar_one_or_none()
+    if dup_ref:
+        raise HTTPException(
+            400,
+            "Ese número de referencia ya fue registrado en otro comprobante. Verifica tu transferencia.",
+        )
+
+    # Evitar segundo comprobante pendiente del mismo estudiante para el mismo plan
+    dup_pending = (await db.execute(
+        select(PaymentProof).where(
+            PaymentProof.student_id == user.user_id,
+            PaymentProof.plan_id == plan.id,
+            PaymentProof.status == PaymentProofStatus.pending,
+        ).limit(1)
+    )).scalar_one_or_none()
+    if dup_pending:
+        raise HTTPException(
+            400,
+            "Ya tienes un comprobante pendiente de revisión para este plan. Espera a que Dirección lo verifique.",
+        )
 
     # Crear PaymentProof
     proof = PaymentProof(
@@ -133,12 +195,13 @@ async def submit_payment_proof(
         course_id=body.get("course_id"),
         level_id=body.get("level_id"),
         modality=modality,
-        amount=amount,
-        currency=body.get("currency", "DOP"),
+        amount=amount_dec,
+        currency=body.get("currency") or plan.currency or "DOP",
+        payment_kind=payment_kind,
         method=method,
         bank_origin=body.get("bank_origin"),
         payment_date=pay_date,
-        reference_number=body["reference_number"].strip(),
+        reference_number=ref_clean,
         voucher_url=voucher,
         student_notes=body.get("student_notes"),
         status=PaymentProofStatus.pending,
@@ -221,6 +284,7 @@ async def my_payment_proofs(
             "plan_name": plan.name if plan else "?",
             "amount": float(p.amount),
             "currency": p.currency,
+            "payment_kind": getattr(p, "payment_kind", "nueva") or "nueva",
             "method": p.method.value if p.method else "bank_transfer",
             "payment_date": p.payment_date.isoformat() if p.payment_date else None,
             "reference_number": p.reference_number,

@@ -310,6 +310,12 @@ async def init_db():
         ]
         migrations.extend(v3926_migrations)
 
+        fase1_migrations = [
+            "ALTER TABLE payment_proofs ADD COLUMN IF NOT EXISTS payment_kind VARCHAR DEFAULT 'nueva'",
+            "UPDATE payment_proofs SET payment_kind = 'nueva' WHERE payment_kind IS NULL",
+        ]
+        migrations.extend(fase1_migrations)
+
         # ── V3.9.63 — Editar serie recurrente: SIN migración ──
         #
         # La edición completa de series (video, enlace, horario, profesor) NO
