@@ -190,13 +190,16 @@ async def main():
         print("Lecciones creadas (A1, A2, B1 de Inglés General)")
 
         # === 7. PLANES ===
+        # Fase 1 — Precios y clases confirmados por Luis según la plataforma en vivo
+        # (GET /plans): Starter RD$1,500 / 8 clases, Professional RD$3,000 / 16 clases,
+        # Academy RD$5,000 / 24 clases. Starter NO incluye certificado.
         plans = [
-            Plan(code="starter", name="Starter", price=29.00, duration_months=1,
-                 description="4 clases al mes", features="• 4 clases\n• Acceso a lecciones\n• Material básico"),
-            Plan(code="professional", name="Professional", price=69.00, duration_months=1,
-                 description="8 clases al mes", features="• 8 clases\n• Todas las lecciones\n• Quizzes\n• Tareas con feedback"),
-            Plan(code="academy", name="Academy", price=129.00, duration_months=1,
-                 description="Clases ilimitadas", features="• Clases ilimitadas\n• Todos los cursos\n• Certificados oficiales\n• Asesoría 1:1"),
+            Plan(code="starter", name="Starter", price=1500.00, currency="DOP", duration_months=1,
+                 description="8 clases grupales al mes", features="• 8 clases grupales al mes (2 por semana)\n• Modalidad: solo online\n• Acceso a lecciones\n• Material básico"),
+            Plan(code="professional", name="Professional", price=3000.00, currency="DOP", duration_months=1,
+                 description="16 clases grupales al mes", features="• 16 clases grupales al mes (4 por semana)\n• Todas las lecciones\n• Quizzes\n• Tareas con feedback\n• Certificado al final del nivel"),
+            Plan(code="academy", name="Academy", price=5000.00, currency="DOP", duration_months=1,
+                 description="24 clases grupales al mes", features="• 24 clases grupales al mes (6 por semana)\n• Todos los cursos\n• Certificados oficiales\n• 1 clase privada al mes"),
         ]
         db.add_all(plans)
         await db.flush()

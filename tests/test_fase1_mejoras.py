@@ -544,3 +544,111 @@ async def test_video_dorismon_sedes_privadas_trial_y_reposiciones(env, monkeypat
             smk2 = await db.get(ClassSession, all_dir[-1].makeup_session_id)
         assert smk2.branch_id == env["branch_id"]
         assert smk2.classroom_id == env["classroom_id"]
+
+
+# ───────────── Fase 1: planes confirmados por Luis (precios RD$, clases y certificado) ─────────────
+
+def _seed_plans_ast():
+    """Lee del código de seed.py los Plan(...) iniciales y sus PlanFeature estructuradas."""
+    import ast
+    tree = ast.parse((Path(ROOT) / "seed.py").read_text(encoding="utf-8"))
+    plans, feats = {}, {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "plans" for t in node.targets):
+            if isinstance(node.value, ast.List):
+                for el in node.value.elts:
+                    if isinstance(el, ast.Call) and getattr(el.func, "id", "") == "Plan":
+                        kw = {k.arg: ast.literal_eval(k.value) for k in el.keywords}
+                        plans[kw["code"]] = kw
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "plan_features_data" for t in node.targets):
+            feats = ast.literal_eval(node.value)
+    return plans, feats
+
+
+def test_seed_planes_confirmados_por_luis():
+    plans, feats = _seed_plans_ast()
+    esperado = {
+        "starter": (1500.00, "8 clases grupales al mes", False),
+        "professional": (3000.00, "16 clases grupales al mes", True),
+        "academy": (5000.00, "24 clases grupales al mes", True),
+    }
+    assert set(plans) == set(esperado)
+    for code, (precio, clases, cert) in esperado.items():
+        p = plans[code]
+        assert p["price"] == precio, (code, p["price"])
+        assert p.get("currency") == "DOP", (code, p.get("currency"))
+        assert p["description"] == clases, (code, p["description"])
+        texto = (p["description"] + " " + p.get("features", "")).lower()
+        assert "ilimitad" not in texto, code
+        # La cifra de clases coincide con la feature estructurada "N clases grupales al mes"
+        grupales = [f for f in feats[code] if f[3] == "grupal_classes"]
+        assert grupales and grupales[0][0].startswith(clases), (code, grupales)
+        # Certificado según PlanFeature
+        certs = [f for f in feats[code] if f[3] == "certificates"]
+        assert len(certs) == 1 and certs[0][1] is cert, (code, certs)
+    # Sin contradicciones viejas
+    fuente = (Path(ROOT) / "seed.py").read_text(encoding="utf-8")
+    for viejo in ('description="4 clases al mes"', 'description="8 clases al mes"', 'description="Clases ilimitadas"'):
+        assert viejo not in fuente, viejo
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_certificado_respeta_plan_feature(env):
+    from app.services.feature_gates import SIEMPRE_INCLUIDAS, student_has_feature, user_has_feature
+
+    assert "certificates" not in SIEMPRE_INCLUIDAS
+
+    c = env["client"]
+    async with SessionLocal() as db:
+        # Asegurar la feature "certificates" tal como la confirmó Luis
+        for plan_id, incluido in ((env["plan_starter_id"], False), (env["plan_pro_id"], True), (env["plan_acad_id"], True)):
+            ya = (await db.execute(select(PlanFeature).where(
+                PlanFeature.plan_id == plan_id, PlanFeature.feature_key == "certificates"))).scalars().first()
+            if not ya:
+                db.add(PlanFeature(plan_id=plan_id, feature="Certificado al final del nivel",
+                                   is_included=incluido, order_index=20, feature_key="certificates"))
+        usuarios = {}
+        for clave in ("starter", "pro", "acad"):
+            u = User(email=f"cert.{clave}.f1@dorismon.do", full_name=f"Cert {clave}",
+                     password_hash=hash_password("StuPass123!"), role=UserRole.student, is_active=True)
+            db.add(u)
+            await db.flush()
+            db.add(Student(user_id=u.id, placement_done=True))
+            usuarios[clave] = u.id
+        await db.flush()
+        for clave, plan_id in (("starter", env["plan_starter_id"]), ("pro", env["plan_pro_id"]), ("acad", env["plan_acad_id"])):
+            db.add(Enrollment(student_id=usuarios[clave], course_id=env["course_id"], level_id=env["lvl_a1_id"],
+                              plan_id=plan_id, modality=Modality.online, is_active=True))
+        await db.commit()
+
+        assert await student_has_feature(db, usuarios["starter"], "certificates") is False
+        assert await student_has_feature(db, usuarios["pro"], "certificates") is True
+        assert await student_has_feature(db, usuarios["acad"], "certificates") is True
+        # Lo que sigue siendo básico para todos los planes no cambia
+        assert await student_has_feature(db, usuarios["starter"], "quizzes") is True
+        # Dirección conserva acceso total
+        assert await user_has_feature(db, env["admin_id"], "certificates") is True
+
+    # /auth/me/features (lo que usa el frontend) coincide
+    for clave, esperado in (("starter", False), ("pro", True), ("acad", True)):
+        r = await c.post("/auth/login", json={"email": f"cert.{clave}.f1@dorismon.do", "password": "StuPass123!"})
+        assert r.status_code == 200, r.text
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        f = await c.get("/auth/me/features", headers=h)
+        assert f.status_code == 200, f.text
+        assert ("certificates" in f.json()["features"]) is esperado, (clave, f.json())
+
+    # El flujo de certificados de Dirección sigue funcionando aunque el estudiante sea Starter
+    async with SessionLocal() as db:
+        enr = (await db.execute(select(Enrollment).where(
+            Enrollment.student_id == usuarios["starter"]))).scalars().first()
+        enr.is_active = False
+        enr.academic_status = "completed"
+        enr.completed_at = dt.datetime.now(dt.timezone.utc)
+        await db.commit()
+        enr_id = enr.id
+    rc = await c.post("/admin/certificates", headers=env["AH"], json={
+        "student_id": usuarios["starter"], "course_id": env["course_id"], "level_id": env["lvl_a1_id"],
+        "enrollment_id": enr_id, "final_grade": 88,
+    })
+    assert rc.status_code == 201, rc.text
