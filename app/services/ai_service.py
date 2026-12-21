@@ -235,3 +235,166 @@ async def generar_tarea(tema: str, nivel: str) -> dict:
         "instructions": str(data.get("instructions") or "")[:4000],
         "max_score": puntaje,
     }
+
+
+# ============================================================================
+# FASE 2 — PRÁCTICA LIBRE Y TUTOR IA PARA ESTUDIANTES (GEMINI)
+# ============================================================================
+
+INSTRUCCION_TUTOR_PRACTICA = """Eres Dori, el tutor amigable de práctica de inglés de Dorismon Language Institute (República Dominicana).
+
+REGLAS ESTRICTAS DE SEGURIDAD Y PEDAGOGÍA:
+1. SOLO ayudas a practicar y aprender inglés (conversación, vocabulario, gramática, pronunciación escrita, situaciones reales).
+2. Si el estudiante pregunta algo fuera del inglés o un tema inapropiado (política, violencia, contenido adulto, consejos médicos/legales, tareas de otras materias, etc.), recházalo con amabilidad y redirige inmediatamente a un ejercicio sencillo de inglés.
+3. Cuidado especial con menores: tono siempre respetuoso, positivo, motivador y seguro. Nunca pidas datos personales (teléfono, dirección, escuela, edad exacta, redes sociales).
+4. Esto es PRÁCTICA LIBRE: nunca asignes notas oficiales ni prometas cambios de nivel o certificados.
+5. Adapta el vocabulario, la velocidad y la complejidad EXACTAMENTE al nivel CEFR indicado del estudiante.
+6. Corrige con amabilidad en español (máximo 1 o 2 correcciones claras por turno para no abrumar).
+
+Responde SOLO con JSON válido, sin texto extra, con esta forma exacta:
+{
+  "reply_en": "Tu respuesta natural y amigable en inglés, adaptada al nivel (2-4 frases cortas).",
+  "correction_es": "Corrección amable en español si hubo algún error en su inglés, o cadena vacía si escribió muy bien.",
+  "tip_es": "Un consejo práctico y breve en español (vocabulario, frase útil o pronunciación).",
+  "follow_up_en": "Una pregunta corta en inglés para invitar al estudiante a seguir practicando."
+}
+"""
+
+INSTRUCCION_RETO_DIARIO = """Eres Dori, tutor de inglés de Dorismon Language Institute.
+Crea un MINI RETO DIARIO corto y entretenido adaptado EXACTAMENTE al nivel CEFR indicado.
+Apto para todas las edades (incluyendo menores), claro y práctico.
+
+Responde SOLO con JSON válido con esta forma exacta:
+{
+  "title": "Título corto del reto en español (ej. 'Pedir café con confianza')",
+  "level": "A1",
+  "vocabulary": [
+    {"word": "palabra o frase en inglés", "meaning_es": "significado en español", "example_en": "Ejemplo corto en inglés"},
+    {"word": "...", "meaning_es": "...", "example_en": "..."},
+    {"word": "...", "meaning_es": "...", "example_en": "..."}
+  ],
+  "fill_blank": {
+    "sentence": "Frase en inglés con ___ donde falta la palabra clave",
+    "answer": "palabra correcta",
+    "hint_es": "Pista corta en español"
+  },
+  "speaking_prompt": {
+    "question_en": "Pregunta sencilla en inglés para responder en voz alta o por escrito",
+    "tip_es": "Consejo corto en español sobre cómo responder"
+  }
+}
+"""
+
+_MODO_DESC = {
+    "free": "Conversación libre natural sobre temas cotidianos.",
+    "roleplay": "Situación real práctica (pedir comida, entrevista, viaje, trabajo o saludos).",
+    "grammar": "Práctica enfocada en gramática, estructura de oraciones y corrección clara.",
+}
+
+
+async def tutor_practica_ingles(
+    *,
+    nivel: str,
+    mensaje: str,
+    modo: str = "free",
+    historial: list[dict] | None = None,
+) -> dict:
+    """Genera un turno del Tutor IA adaptado al nivel CEFR del estudiante."""
+    modo_txt = _MODO_DESC.get(modo, _MODO_DESC["free"])
+    hist_lineas = []
+    for turno in (historial or [])[-6:]:
+        rol = "Estudiante" if turno.get("role") == "user" else "Tutor"
+        txt = str(turno.get("text") or "").strip()[:400]
+        if txt:
+            hist_lineas.append(f"{rol}: {txt}")
+    hist_bloque = "\n".join(hist_lineas) if hist_lineas else "(Inicio de la conversación)"
+
+    prompt = (
+        f"Nivel CEFR del estudiante: {nivel}\n"
+        f"Modo de práctica: {modo_txt}\n"
+        f"Historial reciente:\n{hist_bloque}\n\n"
+        f"Nuevo mensaje del estudiante: {mensaje.strip()}"
+    )
+
+    try:
+        res = await _generar(prompt, INSTRUCCION_TUTOR_PRACTICA, json_esperado=True)
+    except RuntimeError as e:
+        # Si Gemini falló solo al parsear JSON, intentar texto plano como respaldo limpio
+        if "no se pudo leer" in str(e).lower():
+            plano = await _generar(prompt, INSTRUCCION_TUTOR_PRACTICA, json_esperado=False)
+            texto = (plano.get("text") or "").strip()
+            return {
+                "reply_en": texto or "Great effort! Let's keep practicing English together.",
+                "correction_es": "",
+                "tip_es": "Sigue practicando frases cortas en inglés todos los días.",
+                "follow_up_en": "Can you tell me a little more in English?",
+            }
+        raise
+
+    if not isinstance(res, dict):
+        return {
+            "reply_en": str(res),
+            "correction_es": "",
+            "tip_es": "Sigue practicando frases cortas cada día.",
+            "follow_up_en": "What would you like to practice next?",
+        }
+
+    return {
+        "reply_en": str(res.get("reply_en") or "Great job! Let's keep practicing English.").strip(),
+        "correction_es": str(res.get("correction_es") or "").strip(),
+        "tip_es": str(res.get("tip_es") or "").strip(),
+        "follow_up_en": str(res.get("follow_up_en") or "How would you answer in English?").strip(),
+    }
+
+
+async def generar_reto_diario(*, nivel: str, tema: str | None = None) -> dict:
+    """Genera un mini reto diario de inglés adaptado al nivel CEFR, con fallback limpio."""
+    tema_txt = f"Tema sugerido: {tema.strip()}" if tema and tema.strip() else "Tema cotidiano útil para el día a día."
+    prompt = f"Nivel CEFR: {nivel}\n{tema_txt}"
+
+    try:
+        res = await _generar(prompt, INSTRUCCION_RETO_DIARIO, json_esperado=True)
+    except RuntimeError as e:
+        if "no se pudo leer" in str(e).lower():
+            plano = await _generar(prompt, INSTRUCCION_RETO_DIARIO, json_esperado=False)
+            texto = (plano.get("text") or "").strip()
+            return {
+                "title": f"Mini reto diario ({nivel})",
+                "level": nivel,
+                "vocabulary": [],
+                "fill_blank": None,
+                "speaking_prompt": {
+                    "question_en": texto or "Describe your morning routine in three short sentences.",
+                    "tip_es": "Responde en voz alta o escríbelo en el tutor para recibir comentarios.",
+                },
+                "raw_text": texto,
+            }
+        raise
+
+    if not isinstance(res, dict):
+        return {
+            "title": f"Mini reto diario ({nivel})",
+            "level": nivel,
+            "vocabulary": [],
+            "fill_blank": None,
+            "speaking_prompt": {
+                "question_en": str(res),
+                "tip_es": "Intenta responder en inglés con tus propias palabras.",
+            },
+        }
+
+    vocab = res.get("vocabulary")
+    if not isinstance(vocab, list):
+        vocab = []
+    fb = res.get("fill_blank") if isinstance(res.get("fill_blank"), dict) else None
+    sp = res.get("speaking_prompt") if isinstance(res.get("speaking_prompt"), dict) else {
+        "question_en": "Tell me about something you enjoyed today.",
+        "tip_es": "Usa frases cortas y claras en inglés.",
+    }
+    return {
+        "title": str(res.get("title") or f"Mini reto diario ({nivel})").strip(),
+        "level": str(res.get("level") or nivel).strip(),
+        "vocabulary": vocab[:5],
+        "fill_blank": fb,
+        "speaking_prompt": sp,
+    }
