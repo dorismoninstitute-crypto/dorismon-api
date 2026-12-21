@@ -90,6 +90,8 @@ app.include_router(video.router)  # V3.9.26
 app.include_router(push.router)  # V3.9.29
 app.include_router(ai.router)  # V3.9.31  # V3.1 — centro de avisos universal
 app.include_router(practice.router)  # Fase 2 — Práctica libre y Tutor IA
+from app.routers import support
+app.include_router(support.router)   # Fase 2 — Soporte público sin login
 
 
 @app.get("/health", tags=["system"])

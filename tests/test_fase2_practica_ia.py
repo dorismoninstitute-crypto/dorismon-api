@@ -293,3 +293,41 @@ async def test_vocabulario_escucha_actividad_y_resumen_profesor(env2):
     assert got_429 is not None and got_429.status_code == 429
     assert got_429.headers.get("X-RateLimit-Source") == "dorismon-local"
     assert "Retry-After" in got_429.headers
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_soporte_publico_crea_ticket_para_admin(env2):
+    from app.routers import support as support_mod
+    support_mod._IP_HITS.clear()
+    c = env2["client"]
+
+    # Validación: mensaje demasiado corto -> 422
+    r_bad = await c.post("/support/public", json={
+        "full_name": "Carlos Pérez",
+        "contact_email": "carlos.nuevo@gmail.com",
+        "category": "lost_email",
+        "message": "corto",
+    })
+    assert r_bad.status_code == 422
+
+    # Envío público válido sin token -> 201 y aparece en /messages/admin/tickets
+    r_ok = await c.post("/support/public", json={
+        "full_name": "Carlos Pérez",
+        "contact_email": "carlos.nuevo@gmail.com",
+        "phone": "809-555-0199",
+        "account_email": "carlos.viejo@hotmail.com",
+        "category": "lost_email",
+        "message": "Perdí acceso a mi correo anterior y cambié de celular, necesito recuperar mi cuenta.",
+    })
+    assert r_ok.status_code == 201, r_ok.text
+    tid = r_ok.json()["ticket_id"]
+    assert tid
+
+    r_list = await c.get("/messages/admin/tickets", headers=env2["AH"])
+    assert r_list.status_code == 200, r_list.text
+    found = [t for t in r_list.json() if t["id"] == tid]
+    assert len(found) == 1
+    assert found[0]["from_name"] == "Carlos Pérez"
+    assert found[0]["is_public_support"] is True
+    assert "carlos.nuevo@gmail.com" in found[0]["body"]
+    assert "carlos.viejo@hotmail.com" in found[0]["body"]
