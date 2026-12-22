@@ -5471,12 +5471,34 @@ async def list_trial_classes(
     stmt = stmt.order_by(TrialClass.created_at.desc())
     rows = (await db.execute(stmt)).all()
 
+    # Mejora clases de prueba: traer la sesión vinculada para exponer cómo se
+    # dará el video (Video de Dorismon o enlace externo) y el enlace guardado.
+    _ses_ids = [tc.session_id for tc, _ in rows if getattr(tc, "session_id", None)]
+    _sesiones = {}
+    if _ses_ids:
+        _sesiones = {
+            s.id: s for s in (await db.execute(
+                select(ClassSession).where(ClassSession.id.in_(_ses_ids))
+            )).scalars().all()
+        }
+
+    def _video_trial(tc):
+        s = _sesiones.get(getattr(tc, "session_id", None))
+        if not s:
+            return None, None
+        return (getattr(s, "video_provider", "meet") or "meet"), s.meeting_url
+
     return [
         {
             "id": tc.id,
             "student_id": tc.student_id,
             "student_name": u.full_name,
             "student_email": u.email,
+            # Mejora clases de prueba: teléfono/WhatsApp del estudiante (para avisarle)
+            "student_phone": u.phone,
+            "session_id": getattr(tc, "session_id", None),
+            "video_provider": _video_trial(tc)[0],
+            "meeting_url": _video_trial(tc)[1],
             "modality": tc.modality.value if tc.modality else "online",
             "preferred_level": tc.preferred_level,
             "preferred_date": tc.preferred_date.isoformat() if tc.preferred_date else None,

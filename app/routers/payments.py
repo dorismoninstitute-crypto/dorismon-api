@@ -373,6 +373,19 @@ async def request_trial_class(
         except Exception:
             pass
 
+    # Mejora clases de prueba: si el estudiante deja su WhatsApp/teléfono al
+    # pedir la prueba, lo guardamos en su perfil para poder avisarle.
+    # Opcional: si no viene (o viene vacío) no se toca nada.
+    _tel_raw = body.get("phone", body.get("whatsapp"))
+    if isinstance(_tel_raw, str):
+        _tel = _tel_raw.strip()
+        if _tel:
+            if len(_tel) > 40 or not all(c.isdigit() or c in "+-() ." for c in _tel):
+                raise HTTPException(400, "El número de WhatsApp no es válido")
+            _solicitante = await db.get(User, user.user_id)
+            if _solicitante is not None:
+                _solicitante.phone = _tel
+
     tc = TrialClass(
         student_id=user.user_id,
         modality=modality,
