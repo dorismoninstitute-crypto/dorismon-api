@@ -730,6 +730,33 @@ async def list_admin_sessions(
             .group_by(SessionAudience.session_id)
         )).all())
 
+    # Estudiantes de cada clase (para avisar por WhatsApp desde Admin → Clases).
+    # Misma regla que los avisos: destinatarios_de_clase (privada/prueba,
+    # evento, grupo/serie, estudiantes concretos o nivel + profesor).
+    from app.services.audience import destinatarios_de_clase as _destinatarios_wa
+    estudiantes_por_clase: dict = {}
+    _todos_ids: set = set()
+    for s in sessions:
+        ids_clase = set(await _destinatarios_wa(db, s) or set())
+        estudiantes_por_clase[s.id] = ids_clase
+        _todos_ids |= ids_clase
+    usuarios_estudiantes: dict = {}
+    if _todos_ids:
+        _filas_u = (await db.execute(
+            select(User.id, User.full_name, User.phone).where(User.id.in_(_todos_ids))
+        )).all()
+        usuarios_estudiantes = {uid: (nombre, tel) for uid, nombre, tel in _filas_u}
+
+    def _estudiantes_de(session_id):
+        lista = []
+        for uid in estudiantes_por_clase.get(session_id, set()):
+            if uid not in usuarios_estudiantes:
+                continue
+            nombre, tel = usuarios_estudiantes[uid]
+            lista.append({"id": uid, "name": nombre, "phone": tel})
+        lista.sort(key=lambda e: ((e["name"] or "").lower(), e["id"]))
+        return lista
+
     out = []
     for s in sessions:
         teacher_user = await db.get(User, s.teacher_id) if s.teacher_id else None
@@ -737,8 +764,10 @@ async def list_admin_sessions(
         level = await db.get(Level, s.level_id) if s.level_id else None
         out.append({
             "id": s.id, "title": s.title, "modality": s.modality.value if s.modality else None,
-            "starts_at_utc": s.starts_at_utc.isoformat() if s.starts_at_utc else None,
+            # Zona UTC explícita (+00:00) también en SQLite, igual que clases de prueba.
+            "starts_at_utc": iso_utc(s.starts_at_utc),
             "ends_at_utc": s.ends_at_utc.isoformat() if s.ends_at_utc else None,
+            "students": _estudiantes_de(s.id),
             "teacher_id": s.teacher_id, "teacher_name": teacher_user.full_name if teacher_user else None,
             "course_id": s.course_id, "course_name": course.name if course else None,
             "level_id": s.level_id, "level_code": level.code if level else None,
