@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, CurrentUser
 from app.core.db import get_db
+from app.core.fechas import iso_utc
 from app.services.audit import log_action
 from app.models import (
     User, Student, BankAccount, PaymentProof, PaymentProofStatus, PaymentMethod,
@@ -325,7 +326,7 @@ async def my_trial_status(
         "preferred_date": tc.preferred_date.isoformat() if tc.preferred_date else None,
         "preferred_time": tc.preferred_time,
         "preferred_level": tc.preferred_level,
-        "scheduled_at": tc.scheduled_at.isoformat() if tc.scheduled_at else None,
+        "scheduled_at": iso_utc(tc.scheduled_at),
         "teacher_name": teacher.full_name if teacher else None,
         "completed_at": tc.completed_at.isoformat() if tc.completed_at else None,
         # V3.4: campos de reagenda (para la página de clase de prueba)
@@ -372,6 +373,19 @@ async def request_trial_class(
             preferred_date = date.fromisoformat(body["preferred_date"])
         except Exception:
             pass
+
+    # Mejora clases de prueba: si el estudiante deja su WhatsApp/teléfono al
+    # pedir la prueba, lo guardamos en su perfil para poder avisarle.
+    # Opcional: si no viene (o viene vacío) no se toca nada.
+    _tel_raw = body.get("phone", body.get("whatsapp"))
+    if isinstance(_tel_raw, str):
+        _tel = _tel_raw.strip()
+        if _tel:
+            if len(_tel) > 40 or not all(c.isdigit() or c in "+-() ." for c in _tel):
+                raise HTTPException(400, "El número de WhatsApp no es válido")
+            _solicitante = await db.get(User, user.user_id)
+            if _solicitante is not None:
+                _solicitante.phone = _tel
 
     tc = TrialClass(
         student_id=user.user_id,

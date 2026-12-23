@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, CurrentUser
 from app.core.db import get_db
+from app.core.fechas import iso_utc
 from app.services.audit import log_action  # V2.2
 from app.models import (
     Student, User, Enrollment, Course, Level, Module, Lesson, LessonProgress,
@@ -331,7 +332,7 @@ async def student_dashboard(
         trial_info = {
             "status": tc.status,  # requested / scheduled / completed / no_show / cancelled
             "teacher_name": t_teacher_name,
-            "scheduled_at": tc.scheduled_at.isoformat() if tc.scheduled_at else None,
+            "scheduled_at": iso_utc(tc.scheduled_at),
             "modality": tc.modality.value if tc.modality else None,
             # V3.0.2: control de reagenda
             "can_reschedule": (tc.status == "no_show" and tc.reschedule_count < 1 and not tc.reschedule_requested),

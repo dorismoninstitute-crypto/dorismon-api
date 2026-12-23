@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import require_admin, CurrentUser, hash_password
 from app.core.db import get_db
+from app.core.fechas import iso_utc
 from app.services.audit import log_action
 from app.models import (
     User, Teacher, Student, Course, Level, Module, Lesson, LessonProgress,
@@ -5471,12 +5472,34 @@ async def list_trial_classes(
     stmt = stmt.order_by(TrialClass.created_at.desc())
     rows = (await db.execute(stmt)).all()
 
+    # Mejora clases de prueba: traer la sesión vinculada para exponer cómo se
+    # dará el video (Video de Dorismon o enlace externo) y el enlace guardado.
+    _ses_ids = [tc.session_id for tc, _ in rows if getattr(tc, "session_id", None)]
+    _sesiones = {}
+    if _ses_ids:
+        _sesiones = {
+            s.id: s for s in (await db.execute(
+                select(ClassSession).where(ClassSession.id.in_(_ses_ids))
+            )).scalars().all()
+        }
+
+    def _video_trial(tc):
+        s = _sesiones.get(getattr(tc, "session_id", None))
+        if not s:
+            return None, None
+        return (getattr(s, "video_provider", "meet") or "meet"), s.meeting_url
+
     return [
         {
             "id": tc.id,
             "student_id": tc.student_id,
             "student_name": u.full_name,
             "student_email": u.email,
+            # Mejora clases de prueba: teléfono/WhatsApp del estudiante (para avisarle)
+            "student_phone": u.phone,
+            "session_id": getattr(tc, "session_id", None),
+            "video_provider": _video_trial(tc)[0],
+            "meeting_url": _video_trial(tc)[1],
             "modality": tc.modality.value if tc.modality else "online",
             "preferred_level": tc.preferred_level,
             "preferred_date": tc.preferred_date.isoformat() if tc.preferred_date else None,
@@ -5484,7 +5507,7 @@ async def list_trial_classes(
             "notes": tc.notes,
             "status": tc.status,
             "teacher_id": tc.teacher_id,
-            "scheduled_at": tc.scheduled_at.isoformat() if tc.scheduled_at else None,
+            "scheduled_at": iso_utc(tc.scheduled_at),
             "created_at": tc.created_at.isoformat() if tc.created_at else None,
             # V3.0.4: marcar si es una solicitud de reagenda
             "reschedule_requested": tc.reschedule_requested,
@@ -5518,6 +5541,16 @@ async def schedule_trial_class(
         scheduled_at = datetime.fromisoformat(scheduled_at_str.replace("Z", "+00:00"))
     except Exception:
         raise HTTPException(400, "scheduled_at inválido (formato ISO)")
+
+    # Zona horaria: guardar SIEMPRE el instante en UTC. Con zona explícita
+    # (-04:00 o Z) se convierte; sin zona, la hora escrita se toma como hora
+    # dominicana (misma regla que las series, V3.9.16). PostgreSQL ya guardaba
+    # el instante correcto; SQLite guardaba la hora local "18:00" sin zona y
+    # luego se leía como si fuera UTC (4 horas antes).
+    if scheduled_at.tzinfo is None:
+        from zoneinfo import ZoneInfo as _ZI_trial
+        scheduled_at = scheduled_at.replace(tzinfo=_ZI_trial("America/Santo_Domingo"))
+    scheduled_at = scheduled_at.astimezone(tz.utc)
 
     tc.teacher_id = teacher_id
     tc.scheduled_at = scheduled_at
