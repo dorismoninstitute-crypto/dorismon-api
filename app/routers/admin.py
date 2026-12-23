@@ -253,6 +253,7 @@ async def list_users(
         item = {
             "id": u.id, "email": u.email, "full_name": u.full_name,
             "phone": u.phone, "role": u.role.value, "is_active": u.is_active,
+            "avatar_url": u.avatar_url, "gender": u.gender,
             "created_at": u.created_at.isoformat() if u.created_at else None,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
             "level_code": None, "is_paused": False, "placement_done": False,
@@ -4972,6 +4973,7 @@ async def admin_students_by_teacher(
                     "id": stu_user.id,
                     "full_name": stu_user.full_name,
                     "email": stu_user.email,
+                    "avatar_url": stu_user.avatar_url,
                     "level_code": level_code,
                 })
 
