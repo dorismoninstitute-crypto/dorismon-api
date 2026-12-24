@@ -1085,11 +1085,13 @@ async def my_library(
         stmt = stmt.where(Material.level_id == level_id)
     if type:
         stmt = stmt.where(Material.type == type)
+    from app.services.materiales_archivos import leer_metadatos as _leer_meta_material
     materials = (await db.execute(stmt.order_by(Material.created_at.desc()).limit(100))).scalars().all()
     return [{
         "id": m.id, "title": m.title, "description": m.description,
         "type": m.type.value, "url": m.url,
         "course_id": m.course_id, "level_id": m.level_id,
+        **_leer_meta_material(m.url),
     } for m in materials]
 
 

@@ -1,7 +1,7 @@
 """Teacher — agenda, asistencia, quizzes, tareas, materiales, observaciones."""
 from typing import Annotated
 from datetime import datetime, timedelta, timezone as tz
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1257,6 +1257,7 @@ async def list_materials(
         stmt = select(Material).where(
             filtro_materiales_del_profesor(Material, teacher.user_id, _grupos)
         )
+    from app.services.materiales_archivos import leer_metadatos
     items = (await db.execute(stmt)).scalars().all()
     return [{
         "id": m.id, "title": m.title, "description": m.description,
@@ -1264,7 +1265,61 @@ async def list_materials(
         "course_id": m.course_id, "level_id": m.level_id,
         "module_id": m.module_id, "lesson_id": m.lesson_id,
         "is_public": m.is_public,
+        # Subida directa: nombre y tamaño del archivo (None si es un enlace)
+        **leer_metadatos(m.url),
     } for m in items]
+
+
+@router.post("/materials/upload-file", status_code=201)
+async def upload_material_file(
+    teacher: Annotated[CurrentUser, Depends(require_teacher_or_admin)],
+    file: UploadFile = File(...),
+):
+    """Subida directa de un archivo para Materiales (profesores y Dirección).
+
+    Devuelve la URL ya lista para guardarse con POST /teacher/materials,
+    junto con el nombre original, el tamaño y el tipo sugerido. Los
+    materiales por enlace (URL) siguen funcionando igual que antes.
+    """
+    from starlette.concurrency import run_in_threadpool
+    from app.services.cloudinary_service import cloudinary_ready
+    from app.services import materiales_archivos as ma
+
+    nombre = ma.nombre_limpio(file.filename)
+    ext = ma.extension_de(nombre)
+    if ext not in ma.TIPOS_PERMITIDOS:
+        raise HTTPException(400, f"Tipo de archivo no permitido. Se admiten {ma.EXTENSIONES_LEGIBLES}.")
+
+    if not cloudinary_ready():
+        raise HTTPException(503, "La subida de archivos no está disponible ahora. Puedes pegar un enlace mientras tanto.")
+
+    datos = await file.read(ma.MAX_MATERIAL_BYTES + 1)
+    if not datos:
+        raise HTTPException(400, "El archivo llegó vacío")
+    if len(datos) > ma.MAX_MATERIAL_BYTES:
+        raise HTTPException(400, "El archivo es muy pesado. El máximo son 20 MB.")
+    if not ma.contenido_coincide(ext, datos):
+        raise HTTPException(400, f"El contenido del archivo no coincide con su extensión .{ext}.")
+
+    tipo, resource_type = ma.TIPOS_PERMITIDOS[ext]
+    try:
+        res = await run_in_threadpool(
+            ma.subir_material_sync, datos, ma.public_id_para(nombre, ext), resource_type
+        )
+    except Exception as e:
+        raise HTTPException(502, f"No se pudo subir el archivo: {e}")
+    if not res.get("url"):
+        raise HTTPException(502, "No se pudo subir el archivo")
+
+    return {
+        "url": ma.url_con_metadatos(res["url"], nombre, len(datos)),
+        "file_url": res["url"],
+        "file_name": nombre,
+        "file_size": len(datos),
+        "type": tipo,
+        "extension": ext,
+        "public_id": res.get("public_id"),
+    }
 
 
 @router.post("/materials", status_code=201)
