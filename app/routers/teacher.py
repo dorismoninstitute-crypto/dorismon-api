@@ -390,6 +390,7 @@ async def teacher_dashboard(
                     "student_id": stu.id,
                     "student_name": stu.full_name,
                     "gender": stu.gender,
+                    "avatar_url": stu.avatar_url,
                     "level_code": l.code,
                     "attendance_pct": pct,
                     "total_classes": total,
@@ -586,6 +587,7 @@ async def get_attendance(
         notice = absence_map.get(u.id)
         out_students.append({
             "student_id": u.id, "full_name": u.full_name, "email": u.email,
+            "avatar_url": u.avatar_url,
             "attendance_id": att.id if att else None,
             "state": att.state.value if att and att.state else None,
             "notes": att.notes if att else None,
@@ -1412,6 +1414,8 @@ async def teacher_my_students(
             "student_id": u.id,
             "full_name": u.full_name,
             "email": u.email,
+            "avatar_url": u.avatar_url,
+            "gender": u.gender,
             "phone": u.phone,
             "course_name": course.name,
             "level_code": level.code,
@@ -1448,6 +1452,7 @@ async def teacher_students_by_level(
         key = (level.id, level.code, level.name)
         by_level.setdefault(key, []).append({
             "id": u.id, "full_name": u.full_name, "email": u.email,
+            "avatar_url": u.avatar_url,
         })
     return [
         {"level_id": k[0], "level_code": k[1], "level_name": k[2], "students": v, "count": len(v)}

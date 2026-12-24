@@ -82,6 +82,7 @@ async def my_course_progress(
                 "video_provider": getattr(_prox, "video_provider", "meet") or "meet",
                 "status": _prox.status.value if _prox.status else "scheduled",
                 "teacher_name": _prof.full_name if _prof else None,
+                "teacher_avatar_url": _prof.avatar_url if _prof else None,
                 "teacher_notes": _prox.teacher_notes,
                 "is_private": _prox.student_id is not None,
                 "location": _loc,
@@ -237,6 +238,7 @@ async def my_course_progress(
             "modality": next_session.modality.value,
             "meeting_url": next_session.meeting_url,
             "teacher_name": teacher.full_name if teacher else None,
+            "teacher_avatar_url": teacher.avatar_url if teacher else None,
             "teacher_notes": next_session.teacher_notes,
             "module_id": next_session.module_id,
             "is_private": next_session.student_id is not None,  # V1.7

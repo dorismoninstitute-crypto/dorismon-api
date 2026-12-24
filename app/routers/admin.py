@@ -3143,6 +3143,7 @@ async def certification_candidates(
         out.append({
             "enrollment_id": e.id,
             "student_id": u.id, "student_name": u.full_name,
+            "avatar_url": u.avatar_url, "gender": u.gender,
             "course_name": curso.name,
             "level_id": nivel.id, "level_code": nivel.code, "level_name": nivel.name,
             "completed_at": e.completed_at.isoformat() if e.completed_at else None,
@@ -4557,6 +4558,7 @@ async def list_teacher_payments(
             "teacher_id": t.user_id,
             "teacher_name": u.full_name,
             "gender": u.gender,
+            "avatar_url": u.avatar_url,
             "rate_group": t.rate_group,
             "rate_private": t.rate_private,
             "rate_event": t.rate_event,
@@ -6497,6 +6499,7 @@ async def teachers_schedule(
         out.append({
             "teacher_id": t.id,
             "teacher_name": t.full_name,
+            "teacher_avatar_url": t.avatar_url,
             "email": t.email,
             "in_progress": _fmt(in_progress),
             "next_class": _fmt(next_class),

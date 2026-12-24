@@ -117,6 +117,7 @@ async def student_dashboard(
             "color": c.color, "enrolled_at": e.enrolled_at.isoformat() if e.enrolled_at else None,
             "final_grade": float(e.final_grade) if e.final_grade else None,
             "teacher_id": teacher_id, "teacher_name": teacher_name,  # V1.5, V2.9.1 solo si activo
+            "teacher_avatar_url": (_profes_matr[teacher_id].avatar_url if teacher_id else None),
         })
 
     # Próximas clases
@@ -187,6 +188,7 @@ async def student_dashboard(
             "ends_at_utc": s.ends_at_utc.isoformat() if s.ends_at_utc else None,
             "meeting_url": s.meeting_url,
             "teacher_name": t_name,
+            "teacher_avatar_url": (teacher_user.avatar_url if (teacher_user and teacher_user.is_active) else None),
             "is_private": s.student_id is not None,  # V1.7
             "location": location,  # V3.0.3
             # GATE 3 — Para reutilizar el MISMO botón de entrada en la lista.
@@ -327,12 +329,15 @@ async def student_dashboard(
                 await db.commit()
 
         t_teacher_name = None
+        t_teacher_avatar = None
         if tc.teacher_id:
             t_user = await db.get(User, tc.teacher_id)
             t_teacher_name = t_user.full_name if t_user else None
+            t_teacher_avatar = t_user.avatar_url if t_user else None
         trial_info = {
             "status": tc.status,  # requested / scheduled / completed / no_show / cancelled
             "teacher_name": t_teacher_name,
+            "teacher_avatar_url": t_teacher_avatar,
             "scheduled_at": iso_utc(tc.scheduled_at),
             "modality": tc.modality.value if tc.modality else None,
             # V3.0.2: control de reagenda
@@ -497,6 +502,7 @@ async def my_courses(
             "course_color": c.color, "course_description": c.description,
             "level_id": l.id, "level_code": l.code, "level_name": l.name,
             "teacher_name": (t.full_name if (t and t.is_active) else None),  # V2.9.1 solo activo
+            "teacher_avatar_url": (t.avatar_url if (t and t.is_active) else None),
             "total_lessons": total_lessons,
             "completed_lessons": min(completed, total_lessons),
             "progress_pct": int(min(completed, total_lessons) * 100 / total_lessons) if total_lessons else 0,
