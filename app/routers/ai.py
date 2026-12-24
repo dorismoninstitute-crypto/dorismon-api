@@ -119,16 +119,24 @@ async def crear_quiz_directo(
     # El quiz queda a nombre de quien lo crea (si es admin, del profe indicado)
     teacher_id = body.get("teacher_id") or user.user_id
 
+    from app.services.audiencia_individual import (
+        leer_student_ids, validar_estudiantes_asignables, guardar_audiencia_individual,
+    )
+    _individuales = leer_student_ids(body)
+    await validar_estudiantes_asignables(db, user.user_id, _individuales)
+
     q = Quiz(
         title=str(datos.get("title") or "Quiz")[:150],
         description=str(datos.get("description") or "")[:400],
         level_id=int(level_id),
         teacher_id=teacher_id,
-        series_id=(body.get("series_id") or None),  # V3.9.45
+        series_id=(None if _individuales else (body.get("series_id") or None)),  # V3.9.45
         is_published=False,  # el profesor lo revisa antes de publicarlo
     )
     db.add(q)
     await db.flush()
+    if _individuales:
+        await guardar_audiencia_individual(db, "quiz", q.id, _individuales)
 
     guardadas = 0
     for i, pregunta in enumerate(datos["questions"][:20]):
