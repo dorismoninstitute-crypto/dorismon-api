@@ -476,6 +476,9 @@ class Quiz(Base):
     passing_score: Mapped[float] = mapped_column(Numeric(5, 2), default=60.0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Fecha límite opcional del quiz. NULL = sin fecha límite (como todos los
+    # quizzes que ya existen). Se usa para el recordatorio de quiz por vencer.
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

@@ -443,6 +443,10 @@ async def init_db():
         ]
         migrations.extend(v3957_migrations)
 
+        # Recordatorios de quizzes: fecha límite OPCIONAL. ADITIVA: los quizzes
+        # existentes quedan con due_at NULL (sin fecha límite), igual que hoy.
+        migrations.append("ALTER TABLE quizzes ADD COLUMN IF NOT EXISTS due_at TIMESTAMP WITH TIME ZONE")
+
         # ══ V3.9.56 — LAS MIGRACIONES YA NO FALLAN EN SILENCIO ══
         #
         # Antes cualquier error se tragaba con `except: pass`. Eso está bien

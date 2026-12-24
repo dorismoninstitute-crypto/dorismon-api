@@ -672,6 +672,7 @@ async def my_quizzes(
         out.append({
             "id": q.id, "title": q.title, "description": q.description,
             "passing_score": float(q.passing_score), "max_attempts": q.max_attempts,
+            "due_at": iso_utc(q.due_at) if getattr(q, "due_at", None) else None,
             "question_count": question_count,
             "attempts_used": len(attempts_q),
             "last_score": float(last_attempt.score) if last_attempt and last_attempt.score else None,
