@@ -1494,6 +1494,48 @@ async def finance_summary(
 
 
 # === CERTIFICADOS ===
+async def _aviso_plan_sin_certificado(db: AsyncSession, enr) -> str | None:
+    """Aviso (no bloqueo) si el plan de la matrícula no incluye certificado.
+
+    Starter no incluye certificado; Professional y Academy sí (PlanFeature
+    "certificates"). Dirección puede emitir igual: el flujo existente no cambia,
+    solo se devuelve un aviso claro en la respuesta.
+    """
+    try:
+        if not enr or not getattr(enr, "plan_id", None):
+            return None
+        filas = (await db.execute(
+            select(PlanFeature).where(
+                PlanFeature.plan_id == enr.plan_id,
+                PlanFeature.feature_key == "certificates",
+            )
+        )).scalars().all()
+        if not filas or any(f.is_included for f in filas):
+            return None
+        plan = await db.get(Plan, enr.plan_id)
+        nombre = plan.name if plan else "actual"
+        return (f"El plan {nombre} de este estudiante no incluye certificado. "
+                "El certificado se emitió igualmente porque lo decidió Dirección.")
+    except Exception:
+        return None
+
+
+async def _email_certificado_emitido(db: AsyncSession, student_id: str, level, code: str) -> None:
+    """Correo al estudiante con su certificado. Nunca hace fallar la emisión."""
+    try:
+        student_user = await db.get(User, student_id)
+        if student_user and student_user.email:
+            from app.services import email_service
+            await email_service.send_email(
+                to=student_user.email,
+                subject=f"🎓 ¡Tu certificado de {level.code if level else ''} está listo!",
+                html=email_service.tpl_certificate_issued(
+                    student_user.full_name, level.code if level else "—", code),
+            )
+    except Exception:
+        pass
+
+
 def _generate_code() -> str:
     return "DRSM-" + token_urlsafe(6).upper().replace("_", "").replace("-", "")[:8]
 
@@ -1670,7 +1712,16 @@ async def issue_cert(
     await log_action(db, admin.user_id, "issue_certificate", "admin", target_id=c.id)
     await db.commit()
     await db.refresh(c)
-    return {"id": c.id, "code": c.code}
+
+    # Correo al estudiante, igual que en la emisión rápida desde "Listos para certificar".
+    await _email_certificado_emitido(db, body["student_id"], await db.get(Level, body["level_id"]), c.code)
+
+    respuesta = {"id": c.id, "code": c.code}
+    aviso_plan = await _aviso_plan_sin_certificado(db, enr)
+    if aviso_plan:
+        respuesta["plan_incluye_certificado"] = False
+        respuesta["warning"] = aviso_plan
+    return respuesta
 
 
 @router.post("/certificates/{cert_id}/revoke")
@@ -3222,7 +3273,8 @@ async def issue_certification_quick(
         code = token_urlsafe(8).replace("_", "").replace("-", "").upper()[:12]
 
     final_grade = body.get("final_grade", 80.0)
-    hours_completed = body.get("hours_completed", 60)
+    # Mismas horas por defecto que POST /admin/certificates y que el modelo (120).
+    hours_completed = body.get("hours_completed", body.get("hours", 120))
 
     # V3.9.54 — BUG PREEXISTENTE CORREGIDO.
     #
@@ -3253,27 +3305,22 @@ async def issue_certification_quick(
     ))
 
     # V2.1: email al estudiante con su certificado
-    student_user = await db.get(User, e.student_id)
-    if student_user and student_user.email:
-        from app.services.email_service import send_email, tpl_certificate_issued
-        try:
-            await send_email(
-                to=student_user.email,
-                subject=f"🎓 ¡Tu certificado de {level.code if level else ''} está listo!",
-                html=tpl_certificate_issued(student_user.full_name, level.code if level else "—", code),
-            )
-        except Exception:
-            pass
+    await _email_certificado_emitido(db, e.student_id, level, code)
 
     await log_action(db, admin.user_id, "issue_certificate", "certificates", target_id=cert.id)
     await db.commit()
 
-    return {
+    respuesta = {
         "ok": True,
         "certificate_id": cert.id,
         "code": code,
         "verify_url": f"/certificate/{code}",
     }
+    aviso_plan = await _aviso_plan_sin_certificado(db, e)
+    if aviso_plan:
+        respuesta["plan_incluye_certificado"] = False
+        respuesta["warning"] = aviso_plan
+    return respuesta
 
 
 # ============= V1.6.4 — PLANTILLA DE MÓDULOS PRE-HECHOS =============
