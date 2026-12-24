@@ -172,6 +172,7 @@ async def inbox(
             "from_name": sender.full_name if sender else "—",
             "from_role": sender.role.value if sender else None,
             "from_gender": sender.gender if sender else None,
+            "from_avatar_url": sender.avatar_url if sender else None,
             "subject": m.subject,
             "body": m.body,
             "is_ticket": m.is_ticket,
@@ -208,6 +209,8 @@ async def sent(
             "to_user_id": m.to_user_id,
             "to_name": recipient.full_name if recipient else "—",
             "to_role": recipient.role.value if recipient else None,
+            "to_gender": recipient.gender if recipient else None,
+            "to_avatar_url": recipient.avatar_url if recipient else None,
             "subject": m.subject,
             "body": m.body,
             "is_ticket": m.is_ticket,
@@ -268,7 +271,7 @@ async def list_contacts(
                 seen.add(t.id)
                 out.append({
                     "user_id": t.id, "full_name": t.full_name, "role": "teacher",
-                    "gender": t.gender, "label": "Tu profesor",
+                    "gender": t.gender, "avatar_url": t.avatar_url, "label": "Tu profesor",
                 })
         # Admin (label "Coordinador" para estudiante)
         admins = (await db.execute(
@@ -277,7 +280,7 @@ async def list_contacts(
         for a in admins:
             out.append({
                 "user_id": a.id, "full_name": a.full_name, "role": "super_admin",
-                "gender": a.gender, "label": "Coordinador (Admin)",
+                "gender": a.gender, "avatar_url": a.avatar_url, "label": "Coordinador (Admin)",
             })
 
     elif user.role == "teacher":
@@ -296,7 +299,7 @@ async def list_contacts(
                 seen.add(s.id)
                 out.append({
                     "user_id": s.id, "full_name": s.full_name, "role": "student",
-                    "gender": s.gender, "label": "Estudiante",
+                    "gender": s.gender, "avatar_url": s.avatar_url, "label": "Estudiante",
                 })
         # Admin
         admins = (await db.execute(
@@ -305,7 +308,7 @@ async def list_contacts(
         for a in admins:
             out.append({
                 "user_id": a.id, "full_name": a.full_name, "role": "super_admin",
-                "gender": a.gender, "label": "Administrador",
+                "gender": a.gender, "avatar_url": a.avatar_url, "label": "Administrador",
             })
 
     else:
@@ -318,7 +321,7 @@ async def list_contacts(
             label = {"teacher": "Profesor", "student": "Estudiante", "super_admin": "Admin"}.get(u.role.value, "")
             out.append({
                 "user_id": u.id, "full_name": u.full_name, "role": u.role.value,
-                "gender": u.gender, "label": label,
+                "gender": u.gender, "avatar_url": u.avatar_url, "label": label,
             })
 
     return out
@@ -374,6 +377,7 @@ async def admin_list_tickets(
             "is_public_support": is_public,
             "from_role": sender.role.value if sender else None,
             "from_gender": sender.gender if sender else None,
+            "from_avatar_url": sender.avatar_url if sender else None,
             "subject": t.subject,
             "body": t.body,
             "category": t.category.value,
