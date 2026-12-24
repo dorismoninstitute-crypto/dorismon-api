@@ -197,6 +197,7 @@ async def join_class_video(
         display_name=me.full_name or "Participante",
         is_moderator=is_moderator,
         ttl_seconds=ttl,
+        avatar_url=me.avatar_url,   # Fotos de perfil: atributo "dorismon.avatar_url" del token
     )
     from app.services.grabaciones import grabando_confirmado   # GATE 6H-A
     grabando = await grabando_confirmado(db, session_id)
@@ -209,6 +210,9 @@ async def join_class_video(
         "is_moderator": is_moderator,
         "title": s.title,
         "display_name": me.full_name,
+        # Fotos de perfil — campo nuevo: foto propia para la vista previa antes de
+        # entrar (cámara apagada). Los campos anteriores no cambian.
+        "avatar_url": me.avatar_url,
         # Plan B: si algo falla en vivo, el enlace de siempre sigue disponible
         "fallback_url": s.meeting_url,
         # GATE 6H-A — campo nuevo: LiveKit confirmó que la clase se está grabando

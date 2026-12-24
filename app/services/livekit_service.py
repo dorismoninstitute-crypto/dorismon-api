@@ -73,12 +73,32 @@ def room_name(session_id: str) -> str:
     return f"dorismon-{session_id}"
 
 
+# Fotos de perfil en la videollamada — atributo del participante con la URL de
+# su foto. Va en "attributes" (clave/valor) y NO en "metadata": metadata sigue
+# siendo exactamente "teacher" / "student", porque la pizarra y la moderación
+# (y las versiones ya publicadas de la web) comparan metadata === "teacher".
+ATRIBUTO_AVATAR = "dorismon.avatar_url"
+
+
+def avatar_para_token(avatar_url) -> str | None:
+    """URL de foto segura para el token: solo http(s) y de largo razonable."""
+    if not isinstance(avatar_url, str):
+        return None
+    url = avatar_url.strip()
+    if not url or len(url) > 2048:
+        return None
+    if not (url.startswith("https://") or url.startswith("http://")):
+        return None
+    return url
+
+
 def build_token(
     session_id: str,
     user_id: str,
     display_name: str,
     is_moderator: bool,
     ttl_seconds: int = 30 * 60,
+    avatar_url: str | None = None,
 ) -> str:
     """Genera el permiso de entrada a la sala de una clase.
 
@@ -122,6 +142,12 @@ def build_token(
         "video": grant,
         "metadata": "teacher" if is_moderator else "student",
     }
+    # Fotos de perfil: la foto viaja como atributo firmado por el servidor (el
+    # participante no puede cambiarla: su token no trae canUpdateOwnMetadata).
+    # Sin foto no se añade el atributo; la web muestra entonces las iniciales.
+    foto = avatar_para_token(avatar_url)
+    if foto:
+        payload["attributes"] = {ATRIBUTO_AVATAR: foto}
     return jwt.encode(payload, api_secret, algorithm="HS256")
 
 
