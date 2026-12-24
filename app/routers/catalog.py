@@ -410,3 +410,15 @@ async def complete_lesson(
     await db.commit()
     return {"ok": True, "lesson_id": lesson_id, "is_completed": completada,
             "progress_pct": pct}
+
+
+# Temas de temporada — lectura pública (landing y panel de estudiantes/profesores)
+@router.get("/public/seasonal-theme")
+async def get_seasonal_theme_public(db: AsyncSession = Depends(get_db)):
+    """Configuración del tema de temporada. Sin login. Si algo falla devuelve
+    los valores por defecto para que la página nunca se rompa."""
+    from app.services.tema_temporada import leer_tema, DEFAULTS
+    try:
+        return await leer_tema(db)
+    except Exception:
+        return dict(DEFAULTS)

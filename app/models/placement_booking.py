@@ -1478,3 +1478,19 @@ class PracticeUsage(Base):
     recent_topics: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
     frequent_corrections: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON list
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+class SeasonalThemeSetting(Base):
+    """Temas de temporada (Navidad, Año Nuevo, Primavera, Verano, Otoño).
+
+    Una sola fila (id=1). Tabla nueva: se crea sola con create_all al arrancar,
+    no toca ninguna tabla existente (cero migraciones destructivas).
+    Valores por defecto: modo automático por fecha, intensidad sutil y saludo
+    festivo visible en el inicio.
+    """
+    __tablename__ = "seasonal_theme_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    mode: Mapped[str] = mapped_column(String(10), default="auto", nullable=False)  # auto | manual | off
+    manual_season: Mapped[str] = mapped_column(String(20), default="navidad", nullable=False)
+    intensity: Mapped[str] = mapped_column(String(10), default="sutil", nullable=False)  # sutil | festivo
+    show_greeting: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

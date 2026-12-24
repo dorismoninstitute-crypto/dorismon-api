@@ -9492,3 +9492,32 @@ async def list_duplicate_enrollments(
         "items": duplicates,
         "read_only": True,
     }
+
+
+# === TEMA DE TEMPORADA ===
+@router.get("/seasonal-theme")
+async def admin_get_seasonal_theme(
+    admin: Annotated[CurrentUser, Depends(require_admin)],
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.tema_temporada import leer_tema
+    return await leer_tema(db)
+
+
+@router.put("/seasonal-theme")
+async def admin_update_seasonal_theme(
+    body: dict,
+    admin: Annotated[CurrentUser, Depends(require_admin)],
+    db: AsyncSession = Depends(get_db),
+):
+    """Guarda el tema de temporada (parcial: solo los campos enviados)."""
+    from app.services.tema_temporada import guardar_tema, validar, TemaInvalido
+    try:
+        cambios = validar(body)
+    except TemaInvalido as e:
+        raise HTTPException(400, str(e))
+    tema = await guardar_tema(db, cambios)
+    await log_action(db, admin.user_id, "update_seasonal_theme", "admin",
+                     details=", ".join(f"{k}={v}" for k, v in cambios.items()) or None)
+    await db.commit()
+    return {"ok": True, **tema}
