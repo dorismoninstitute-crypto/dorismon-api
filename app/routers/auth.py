@@ -1,7 +1,7 @@
 """Auth — login, register, refresh, me."""
 from datetime import datetime, timedelta, timezone as tz
 from typing import Annotated, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, EmailStr, Field
@@ -594,3 +594,32 @@ async def my_features(
         "has_all": False,
         "features": sorted(list(keys)),
     }
+
+
+# ============= FOTO DE PERFIL (CUALQUIER ROL) =============
+
+@router.post("/me/avatar")
+async def upload_my_avatar(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sube o cambia la foto de perfil del usuario conectado (admin, profesor o estudiante).
+
+    Acepta JPG, PNG o WEBP de hasta 5 MB. Se guarda en Cloudinary
+    (dorismon/avatars, 512x512 centrado en la cara) y la URL queda en users.avatar_url.
+    """
+    from app.services import avatar_service
+    return await avatar_service.guardar_avatar_usuario(
+        db, user.user_id, file, avatar_service.subir_avatar, "auth"
+    )
+
+
+@router.delete("/me/avatar")
+async def delete_my_avatar(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),
+):
+    """Quita la foto de perfil del usuario conectado: vuelve a mostrar las iniciales."""
+    from app.services import avatar_service
+    return await avatar_service.quitar_avatar_usuario(db, user.user_id, "auth")

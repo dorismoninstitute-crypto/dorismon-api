@@ -4981,6 +4981,7 @@ async def admin_students_by_teacher(
             "teacher_id": t.id,
             "teacher_name": t.full_name,
             "teacher_email": t.email,
+            "teacher_avatar_url": t.avatar_url,
             "student_count": len(students),
             "students": students,
         })
