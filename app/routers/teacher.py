@@ -121,7 +121,7 @@ async def _avisar_quiz_publicado(db, q, preguntas: int) -> int:
     # también recibía correo y notificación de un quiz que ni siquiera podía
     # abrir.
     from app.services.audience import destinatarios_de_actividad
-    _ids = await destinatarios_de_actividad(db, q)
+    _ids = await destinatarios_de_actividad(db, q, tipo="quiz")
     filas = (await db.execute(
         select(User.id, User.email, User.full_name).where(User.id.in_(_ids))
     )).all() if _ids else []
@@ -965,6 +965,8 @@ async def list_assignments(
     if teacher.role == "teacher":
         stmt = stmt.where(Assignment.teacher_id == teacher.user_id)
     items = (await db.execute(stmt.order_by(Assignment.created_at.desc()))).scalars().all()
+    from app.services.audiencia_individual import resumen_audiencia
+    _aud = await resumen_audiencia(db, "assignment", items)
     out = []
     for a in items:
         submitted = (await db.execute(
@@ -989,6 +991,7 @@ async def list_assignments(
             "blanks": _leer_blanks(a.blanks_json),
             "level_id": a.level_id,
             "submitted": submitted, "graded": graded,
+            **_aud.get(a.id, {}),
         })
     return out
 
@@ -1005,7 +1008,14 @@ async def create_assignment(
     # comprueba que ese grupo sea de este profesor. Antes bastaba con conocer
     # el ID de un grupo ajeno para dirigirle contenido.
     from app.services.teacher_permissions import exigir_grupo_propio
-    await exigir_grupo_propio(db, teacher.user_id, body.get("series_id"))
+    # Individual (1-a-1 o varios): student_ids manda y NO se mezcla con grupo.
+    from app.services.audiencia_individual import (
+        leer_student_ids, validar_estudiantes_asignables, guardar_audiencia_individual,
+    )
+    _individuales = leer_student_ids(body)
+    await validar_estudiantes_asignables(db, teacher.user_id, _individuales)
+    if not _individuales:
+        await exigir_grupo_propio(db, teacher.user_id, body.get("series_id"))
 
     a = Assignment(
         title=body["title"], description=body.get("description"),
@@ -1017,7 +1027,7 @@ async def create_assignment(
         due_at=datetime.fromisoformat(body["due_at"].replace("Z", "+00:00")) if body.get("due_at") else None,
         # V3.9.45 — A qué grupo va. Si no se indica, va a todos los del
         # profesor en ese nivel (como se comportaba antes).
-        series_id=(body.get("series_id") or None),
+        series_id=(None if _individuales else (body.get("series_id") or None)),
         # V3.9.33 — Tipo de tarea (escrita, audio, escuchar, completar...)
         kind=_tipo_tarea(body.get("kind")),
         media_url=(body.get("media_url") or "").strip() or None,
@@ -1025,6 +1035,8 @@ async def create_assignment(
     )
     db.add(a)
     await db.flush()
+    if _individuales:
+        await guardar_audiencia_individual(db, "assignment", a.id, _individuales)
 
     # V3.9.46 P1 — Los avisos usan la MISMA audiencia que el recurso. Antes
     # se avisaba a todos los inscritos del nivel: si la tarea era para el
@@ -1147,6 +1159,8 @@ async def list_quizzes(
     if teacher.role == "teacher":
         stmt = stmt.where(Quiz.teacher_id == teacher.user_id)
     items = (await db.execute(stmt.order_by(Quiz.created_at.desc()))).scalars().all()
+    from app.services.audiencia_individual import resumen_audiencia
+    _aud = await resumen_audiencia(db, "quiz", items)
     out = []
     for q in items:
         question_count = (await db.execute(
@@ -1162,6 +1176,8 @@ async def list_quizzes(
             "passing_score": float(q.passing_score),
             "level_id": q.level_id, "is_published": q.is_published,
             "question_count": question_count, "attempts": attempts,
+            "series_id": getattr(q, "series_id", None),
+            **_aud.get(q.id, {}),
         })
     return out
 
@@ -1177,13 +1193,19 @@ async def create_quiz(
         raise HTTPException(400, "title requerido")
     # V3.9.47 SEGURIDAD — mismo control para los quizzes
     from app.services.teacher_permissions import exigir_grupo_propio
-    await exigir_grupo_propio(db, teacher.user_id, body.get("series_id"))
+    from app.services.audiencia_individual import (
+        leer_student_ids, validar_estudiantes_asignables, guardar_audiencia_individual,
+    )
+    _individuales = leer_student_ids(body)
+    await validar_estudiantes_asignables(db, teacher.user_id, _individuales)
+    if not _individuales:
+        await exigir_grupo_propio(db, teacher.user_id, body.get("series_id"))
 
     q = Quiz(
         title=body["title"], description=body.get("description"),
         teacher_id=teacher.user_id, level_id=body.get("level_id"),
         # V3.9.45 — A qué grupo va este quiz
-        series_id=(body.get("series_id") or None),
+        series_id=(None if _individuales else (body.get("series_id") or None)),
         passing_score=body.get("passing_score", 60.0),
         max_attempts=body.get("max_attempts", 3),
     )
@@ -1200,6 +1222,8 @@ async def create_quiz(
             points=qq.get("points", 10.0),
             order_index=i,
         ))
+    if _individuales:
+        await guardar_audiencia_individual(db, "quiz", q.id, _individuales)
     await log_action(db, teacher.user_id, "create_quiz", "teacher", target_id=str(q.id))
     await db.commit()
 
