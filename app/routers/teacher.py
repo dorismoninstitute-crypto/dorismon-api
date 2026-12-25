@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import require_teacher_or_admin, CurrentUser, get_current_user
 from app.core.db import get_db
+from app.core.fechas import iso_utc
 from app.services.audit import log_action
 from app.models import (
     User, Teacher, ClassSession, SessionAttendance, Enrollment,
@@ -1175,11 +1176,28 @@ async def list_quizzes(
             "id": q.id, "title": q.title, "description": q.description,
             "passing_score": float(q.passing_score),
             "level_id": q.level_id, "is_published": q.is_published,
+            "due_at": iso_utc(q.due_at) if getattr(q, "due_at", None) else None,
             "question_count": question_count, "attempts": attempts,
             "series_id": getattr(q, "series_id", None),
             **_aud.get(q.id, {}),
         })
     return out
+
+
+def _leer_fecha_limite_quiz(valor):
+    """Fecha límite opcional de un quiz. Se guarda en UTC; sin zona = hora RD."""
+    if valor in (None, ""):
+        return None
+    if not isinstance(valor, str):
+        raise HTTPException(400, "due_at debe ser una fecha ISO")
+    try:
+        d = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(400, "due_at debe ser una fecha ISO")
+    if d.tzinfo is None:
+        from zoneinfo import ZoneInfo
+        d = d.replace(tzinfo=ZoneInfo("America/Santo_Domingo"))
+    return d.astimezone(tz.utc)
 
 
 @router.post("/quizzes", status_code=201)
@@ -1208,6 +1226,8 @@ async def create_quiz(
         series_id=(None if _individuales else (body.get("series_id") or None)),
         passing_score=body.get("passing_score", 60.0),
         max_attempts=body.get("max_attempts", 3),
+        # Fecha límite opcional (para el recordatorio de quiz por vencer)
+        due_at=_leer_fecha_limite_quiz(body.get("due_at")),
     )
     db.add(q)
     await db.flush()

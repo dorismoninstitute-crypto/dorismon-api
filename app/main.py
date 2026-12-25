@@ -30,7 +30,14 @@ async def lifespan(app: FastAPI):
         import asyncio
         from app.services.seguridad_arranque import auditar_cuentas_del_seed
         asyncio.create_task(auditar_cuentas_del_seed())
-    yield
+    # Recordatorios automáticos internos (cada REMINDER_INTERVAL_MINUTES, 15 por
+    # defecto). Apagado en ENVIRONMENT=test. El endpoint con X-Cron-Secret sigue igual.
+    from app.services.recordatorios import iniciar_planificador, detener_planificador
+    _tarea_recordatorios = iniciar_planificador()
+    try:
+        yield
+    finally:
+        await detener_planificador(_tarea_recordatorios)
 
 
 app = FastAPI(
